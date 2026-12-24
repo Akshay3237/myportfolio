@@ -1,0 +1,81 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; don't cancel a run that is already deploying.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compute base path and site URL
+        id: paths
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+          OWNER: ${{ github.repository_owner }}
+          BASE_PATH_OVERRIDE: ${{ vars.BASE_PATH }}
+          SITE_URL_OVERRIDE: ${{ vars.SITE_URL }}
+        run: |
+          repo_lc="$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]')"
+          owner_lc="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          if [ -n "$BASE_PATH_OVERRIDE" ]; then
+            base="$BASE_PATH_OVERRIDE"
+          elif [[ "$repo_lc" == *.github.io ]]; then
+            base="/"
+          else
+            base="/$REPO_NAME/"
+          fi
+          site="${SITE_URL_OVERRIDE:-https://$owner_lc.github.io}"
+          echo "BASE_PATH=$base" >> "$GITHUB_ENV"
+          echo "SITE_URL=${site%/}" >> "$GITHUB_ENV"
+          echo "Base path: $base | Site URL: ${site%/}"
+
+      - name: Build
+        env:
+          VITE_GA_ID: ${{ vars.VITE_GA_ID }}
+        run: npm run build
+
+      - name: Disable Jekyll processing
+        run: touch dist/.nojekyll
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
